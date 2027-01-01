@@ -5,7 +5,7 @@ Build Prusa CORE One firmware with the CORE One L's chamber limits.
 Run it in Linux (Ubuntu 24.04 is what Prusa's own build container uses):
 
     python3 build_coreone_L_limits.py                    # newest final release it knows
-    python3 build_coreone_L_limits.py --tag v8.0.3-beta  # a specific release
+    python3 build_coreone_L_limits.py --tag v8.0.2       # a specific release
 
 What it does
   1. installs the packages Prusa's own build container uses (asks for your password)
@@ -38,8 +38,9 @@ from pathlib import Path
 RELEASES = {
     "v8.0.2": ("b1043d68be188ad27ea72a14e160140e30e589f0", "17092", ""),
     "v8.0.3-beta": ("5f11b2176510624c9c190c8e46bee048e5218533", "17094", "-BETA"),
+    "v9.2.0": ("cf37f497cc034886fbd0d87f95111f624ae99c1c", "17496", ""),
 }
-DEFAULT_TAG = "v8.0.2"  # newest final release
+DEFAULT_TAG = "v9.2.0"  # newest final release
 REPO = "https://github.com/prusa3d/Prusa-Firmware-Buddy.git"
 PRESET = "coreone"
 TAG = TAG_COMMIT = BUILD_NUMBER = PRERELEASE = None  # set by select_release()
@@ -71,7 +72,10 @@ def version_label():
 APT_PACKAGES = ["git", "python3", "python3-pip", "python3-venv", "python3-requests", "libjpeg-dev", "libusb-1.0-0", "gettext"]
 
 CHAMBER_CPP = "src/feature/chamber/chamber.cpp"
-COOLING_HPP = "src/feature/xbuddy_extension/cooling.hpp"
+# The file with the chamber overheating limits moved between releases; locate_files() picks the one present.
+COOLING_HPP_CANDIDATES = ["src/feature/chamber/fan_cooling.hpp",  # 9.x
+                          "src/feature/xbuddy_extension/cooling.hpp"]  # 8.x
+COOLING_HPP = COOLING_HPP_CANDIDATES[0]
 PRESETS_CPP = "src/common/filament_presets.cpp"
 
 # constant -> (file, stock CORE One value, CORE One L value, what it does)
@@ -148,6 +152,17 @@ def const_in(text, span, name, fname):
     if len(found) != 1:
         die("%s: expected one '%s = ...;' in the block, found %d." % (fname, name, len(found)))
     return found[0]
+
+
+def locate_files(src):
+    """Point COOLING_HPP (and the edits that use it) at the file this release has."""
+    global COOLING_HPP, BLOCK_EDITS
+    found = [f for f in COOLING_HPP_CANDIDATES if (src / f).exists()]
+    if len(found) != 1:
+        die("expected exactly one of %s in the source, found %d. Prusa moved the chamber overheating "
+            "limits again, so this script needs updating." % (", ".join(COOLING_HPP_CANDIDATES), len(found)))
+    old, COOLING_HPP = COOLING_HPP, found[0]
+    BLOCK_EDITS = [(n, COOLING_HPP if f == old else f, a, b, w) for n, f, a, b, w in BLOCK_EDITS]
 
 
 def patch_tree(src, undo=False):
@@ -331,6 +346,7 @@ def main():
     get_source(src)
 
     print("[3/5] %s" % ("Restoring stock limits" if args.undo else "Setting the CORE One limits to the CORE One L values"))
+    locate_files(src)
     rows = patch_tree(src, undo=args.undo)
     verify_tree(src, undo=args.undo)
     print_rows(rows)
